@@ -27,7 +27,7 @@ var TOUCH = /[?&]touch\b/.test(location.search) || !IS_TV && ("ontouchstart" in 
 if (TOUCH) document.documentElement.classList.add("touch");
 var QS = new URLSearchParams(location.search);
 var DEMO = QS.has("demo");
-var VERSION = "3.6.0";
+var VERSION = "3.6.1";
 var EDITION = "personal";
 const store = {
   get(k, d) {
@@ -240,12 +240,16 @@ const realApi = {
         byId[v.id] = v;
       });
       const videos = [];
+      let lost = 0;
       ids.forEach((id) => {
         const v = byId[id];
         if (!v) return;
         const st = v.status || {};
         const sn = v.snippet || {};
-        if (st.embeddable === false) return;
+        if (st.embeddable === false) {
+          lost++;
+          return;
+        }
         if (st.privacyStatus && st.privacyStatus !== "public" && st.privacyStatus !== "unlisted") return;
         if (sn.liveBroadcastContent && sn.liveBroadcastContent !== "none") return;
         videos.push({
@@ -257,7 +261,7 @@ const realApi = {
           views: v.statistics && v.statistics.viewCount != null ? +v.statistics.viewCount : null
         });
       });
-      return { videos, next: pl.nextPageToken || null };
+      return { videos, next: pl.nextPageToken || null, lost };
     });
   }
 };
@@ -979,6 +983,45 @@ function setTab(tab, plMeta) {
   }
   focusEl($("#ch-tabs .tab.on"));
 }
+// What a playlist really holds for us: YouTube's count includes videos its owner doesn't allow outside
+// YouTube, and Shorts the parents hid. plInfo[id] = [checkedAt, playable, longerThanAMinute, notAllowed].
+const PL_TTL = 7 * 24 * 3600 * 1e3;
+let plInfo = store.get("plInfo", {});
+function plNote(id, videos, lost) {
+  plInfo[id] = [Date.now(), videos.length, videos.filter((v) => !(v.dur > 0 && v.dur <= 60)).length, lost || 0];
+  const keys = Object.keys(plInfo);
+  if (keys.length > 800) keys.sort((a, b) => plInfo[a][0] - plInfo[b][0]).slice(0, 200).forEach((k) => delete plInfo[k]);
+  store.set("plInfo", plInfo);
+}
+function plEmpty(p) {
+  const f = plInfo[p.id];
+  if (!f || Date.now() - f[0] > PL_TTL) return false;
+  return f[1] === 0 || settings.hideShorts && f[2] === 0;
+}
+function checkLists(seq) {
+  return __async(this, null, function* () {
+    const L = chs.lists;
+    if (!L || L.checking) return;
+    L.checking = true;
+    let n = 0;
+    for (let i = 0; i < L.items.length && i < 60; i++) {
+      const p = L.items[i];
+      const f = plInfo[p.id];
+      if (f && Date.now() - f[0] < PL_TTL) continue;
+      try {
+        const res = yield api.playlistVideos(p.id, null);
+        if (seq !== chSeq) return;
+        plNote(p.id, res.videos.filter((v) => !isBlocked(v.id)), res.lost);
+      } catch (e) {
+        if (seq !== chSeq) return;
+        break;
+      }
+      if (++n % 6 === 0 && chs.tab === "lists") renderLists(true);
+    }
+    L.checking = false;
+    if (n && chs.tab === "lists") renderLists(true);
+  });
+}
 function fetchLists(seq, token) {
   return __async(this, null, function* () {
     const L = chs.lists;
@@ -995,11 +1038,14 @@ function fetchLists(seq, token) {
     }
     L.loading = false;
     if (chs.tab === "lists") renderLists();
+    if (!L.error) checkLists(seq);
   });
 }
-function renderLists() {
+function renderLists(keepFocus) {
   const grid = $("#v-grid");
   const L = chs.lists;
+  const a = document.activeElement;
+  const was = keepFocus && a && grid.contains(a) ? a.getAttribute("data-pl") : null;
   if (L.loading && !L.items.length) {
     let s = "";
     for (let i = 0; i < 4; i++) s += '<div class="v skel"><span class="th sk"></span><span class="tt sk"></span></div>';
@@ -1014,10 +1060,27 @@ function renderLists() {
     grid.innerHTML = '<div class="err-box"><p>هالقناة ما عندها قوائم تشغيل.</p></div>';
     return;
   }
-  $("#ch-sub").textContent = L.items.length + " قائمة";
-  grid.innerHTML = L.items.map(
-    (p, i) => '<button class="f v plc" data-pl="'.concat(i, '" data-i="').concat(i, '"><span class="th"><img src="').concat(esc(p.thumb), '" alt=""><span class="pl-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 11h11M4 16h7M17 13l5 3-5 3z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>').concat(p.count, ' فيديو</span></span><span class="tt">').concat(esc(p.title), "</span></button>")
+  const shown = L.items.map((p, i) => ({ p, i })).filter((x) => !plEmpty(x.p));
+  if (!shown.length) {
+    grid.innerHTML = '<div class="err-box"><p>قوائم هالقناة ما فيها فيديوهات بتشتغل هون.<br>جرّب «كل الفيديوهات».</p></div>';
+    $("#ch-sub").textContent = "";
+    if (was !== null && current === "channel") focusEl($("#ch-tabs .tab.on"));
+    return;
+  }
+  $("#ch-sub").textContent = shown.length + " قائمة";
+  const html = shown.map(
+    ({ p, i }) => '<button class="f v plc" data-pl="'.concat(i, '" data-i="').concat(i, '"><span class="th"><img src="').concat(esc(p.thumb), '" alt=""><span class="pl-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 11h11M4 16h7M17 13l5 3-5 3z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>').concat(plCount(p), ' فيديو</span></span><span class="tt">').concat(esc(p.title), "</span></button>")
   ).join("");
+  if (grid.innerHTML !== html) grid.innerHTML = html;
+  if (was !== null && current === "channel" && !grid.contains(document.activeElement)) {
+    focusEl($('#v-grid .v[data-pl="' + was + '"]') || $("#v-grid .v.f") || $("#ch-tabs .tab.on"));
+  }
+}
+// the number on a list: what really plays here once we've looked (small lists), YouTube's count otherwise
+function plCount(p) {
+  const f = plInfo[p.id];
+  if (!f || p.count > 50) return p.count;
+  return settings.hideShorts ? f[2] : f[1];
 }
 function fetchPage(seq, token, first) {
   return __async(this, null, function* () {
@@ -1035,6 +1098,8 @@ function fetchPage(seq, token, first) {
           return;
         }
         src.all = src.all.concat(res.videos);
+        src.lost = (src.lost || 0) + (res.lost || 0);
+        if (isPl && !tries) plNote(src.id, res.videos.filter((v) => !isBlocked(v.id)), res.lost);
         src.next = res.next;
         token = res.next;
         tries++;
@@ -1087,7 +1152,14 @@ function renderVideos(full) {
     return;
   }
   if (!list.length) {
-    grid.innerHTML = '<div class="err-box"><p>ما في فيديوهات هون.</p></div>';
+    let why = "ما في فيديوهات هون.";
+    if (chs.tab === "pl") {
+      if (src.all.length) why = settings.hideShorts ? "فيديوهات هالقائمة كلها قصيرة (Shorts)، والأهل مخبّيين الفيديوهات القصيرة." : "فيديوهات هالقائمة محظورة من الأهل.";
+      else if (src.lost) why = "صاحب القناة ما بيسمح تنعرض فيديوهات هالقائمة برّا يوتيوب.";
+      else why = "فيديوهات هالقائمة مش متاحة هلّق.";
+      why += "<br>اختار قائمة ثانية.";
+    }
+    grid.innerHTML = '<div class="err-box"><p>' + why + "</p></div>";
     return;
   }
   $("#ch-sub").textContent = list.length + (src.next ? "+" : "") + " فيديو";
