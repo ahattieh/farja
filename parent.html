@@ -341,7 +341,7 @@
 </div>
 <div id="toast" class="toast"></div>
 
-<script src="config.js?v=3.7.0"></script>
+<script src="config.js?v=3.8.0"></script>
 <script>
 (function () {
   'use strict';
@@ -830,7 +830,26 @@
   function takeStatus(raw) {
     try { var m = typeof raw === 'string' ? JSON.parse(raw) : raw; takeStatusObj(JSON.parse(m.message)); } catch (e) {}
   }
-  function takeStatusObj(x) { if (x && x.t && (!st || x.t >= st.t)) { st = x; stAt = Date.now(); renderStatus(); } }
+  // One family id for every device this phone controls, so the kids' favorites and watch time follow
+  // them from device to device. If two phones disagree, the smaller id wins on both.
+  var FKEY = 'farja.fam', famSentAt = {};
+  function myFam() { var f = ''; try { f = localStorage.getItem(FKEY) || ''; } catch (e) {} return /^[a-z0-9]{16,30}$/.test(f) ? f : ''; }
+  function famCheck(r, o) {
+    if (!RELAY || !o || !o.t || o.state === 'closed' || Date.now() - o.t > 3 * 60 * 1000) return;
+    var theirs = /^[a-z0-9]{16,30}$/.test(o.fam || '') ? o.fam : '';
+    var mine = myFam();
+    if (theirs && (!mine || theirs < mine)) { try { localStorage.setItem(FKEY, theirs); } catch (e) {} return; }
+    if (!mine) {
+      var a = 'abcdefghijklmnopqrstuvwxyz0123456789', b = new Uint8Array(20);
+      (window.crypto || window.msCrypto).getRandomValues(b);
+      mine = ''; for (var i = 0; i < 20; i++) mine += a[b[i] % 36];
+      try { localStorage.setItem(FKEY, mine); } catch (e) { return; }
+    }
+    if (theirs === mine || Date.now() - (famSentAt[r] || 0) < 60000) return;
+    famSentAt[r] = Date.now();
+    sendTo(r, 'family', { f: mine }).catch(function () {});
+  }
+  function takeStatusObj(x) { if (x && x.t && (!st || x.t >= st.t)) { st = x; stAt = Date.now(); renderStatus(); famCheck(room, x); } }
   var relayGen = 0;
   function relayWatch(gen) {
     if (gen !== relayGen || !room) return;
@@ -962,7 +981,7 @@
   function fetchDev(r) {
     if (!RELAY) return Promise.resolve();
     return fetch(RELAY + '/r/' + r + '/b/s?since=0&wait=0', { cache: 'no-store' }).then(function (x) { return x.json(); }).then(function (j) {
-      if (j && j.t && j.data) { try { var o = JSON.parse(j.data); if (!dst[r] || o.t >= dst[r].t) dst[r] = o; } catch (e) {} }
+      if (j && j.t && j.data) { try { var o = JSON.parse(j.data); if (!dst[r] || o.t >= dst[r].t) dst[r] = o; famCheck(r, o); } catch (e) {} }
     }).catch(function () {});
   }
   function pingAll() { devs.forEach(function (d) { dping[d.r] = Date.now(); sendTo(d.r, 'ping').catch(function () {}); }); setTimeout(function () { pollAll(true); }, 1500); setTimeout(function () { pollAll(true); }, 4000); }

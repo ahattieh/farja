@@ -7,6 +7,7 @@
   --sky2: #3a86ff;
   --sky3: #5b5bd6;
   --navy: #1f1d5a;
+  --bg1: #3b2a8a; --bg2: #1c1550; --bg3: #110d33; --bgc: 17, 13, 51;
   --white: #ffffff;
   --cloud: #f2f5ff;
   --soft: #6d6aa8;
@@ -28,7 +29,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
   font-family: var(--font);
   color: var(--white);
-  background: radial-gradient(ellipse at 70% 0%, #3b2a8a 0%, #1c1550 45%, #110d33 100%);
+  background: radial-gradient(ellipse at 70% 0%, var(--bg1) 0%, var(--bg2) 45%, var(--bg3) 100%);
   -webkit-font-smoothing: antialiased;
   -webkit-user-select: none; user-select: none;
 }
@@ -545,13 +546,13 @@ kbd { font-family: inherit; font-size: .85em; font-weight: 800; display: inline-
 .kid-chans > p.muted { font-size: 2.4rem; margin: 1.2rem 0 .6rem; }
 
 /* ================= Amira-style home (kids edition) ================= */
-#home { background: radial-gradient(ellipse at 70% 0%, #3b2a8a 0%, #1c1550 45%, #110d33 100%); }
+#home { background: radial-gradient(ellipse at 70% 0%, var(--bg1) 0%, var(--bg2) 45%, var(--bg3) 100%); }
 .stage { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; z-index: 0; }
 .st-img { position: absolute; top: 0; left: 0; width: 72%; height: 78%; background-size: cover; background-position: center; opacity: 0; transition: opacity .7s ease; }
 .st-img.on { opacity: 1; }
 .st-shade { position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-  background: linear-gradient(270deg, #110d33 30%, rgba(17, 13, 51, .85) 45%, rgba(17, 13, 51, .2) 75%, rgba(17, 13, 51, .45) 100%),
-              linear-gradient(0deg, #110d33 22%, rgba(17, 13, 51, .6) 42%, rgba(17, 13, 51, 0) 70%); }
+  background: linear-gradient(270deg, rgb(var(--bgc)) 30%, rgba(var(--bgc), .85) 45%, rgba(var(--bgc), .2) 75%, rgba(var(--bgc), .45) 100%),
+              linear-gradient(0deg, rgb(var(--bgc)) 22%, rgba(var(--bgc), .6) 42%, rgba(var(--bgc), 0) 70%); }
 
 .rail { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: 13rem; padding: 3rem 0; display: flex; flex-direction: column; background: linear-gradient(270deg, rgba(10, 8, 30, .75), rgba(10, 8, 30, 0)); transition: width .28s cubic-bezier(.2, .8, .2, 1), background .28s; overflow: hidden; }
 #home.nav-open .rail { width: 44rem; background: linear-gradient(270deg, rgba(10, 8, 30, .98) 0%, rgba(10, 8, 30, .92) 72%, rgba(10, 8, 30, 0) 100%); }
@@ -754,3 +755,9 @@ html.touch .pbtn { min-width: 12rem; min-height: 12rem; }
 #player.ad.plain #shield { height: 70%; }
 #player.ad.plain #shield2 { width: 70%; height: 30%; }
 #player.ad.plain #ad-frame, #player.ad.plain .p-ad { display: none !important; }
+
+/* ---------- 3.8: a color theme per kid ---------- */
+html.th-girl { --bg1: #c0399a; --bg2: #6d1f70; --bg3: #3a0f45; --bgc: 58, 15, 69; --yellow: #ffb3dc; --sky1: #ff9ecf; --sky2: #f062a8; --sky3: #b44fd0; --navy: #4a154b; --soft: #9b5a93; --cloud: #fff0f8; --pop: 0 0 0 .8rem var(--yellow), 0 2.4rem 4.8rem rgba(80, 10, 70, .4); }
+html.th-green { --bg1: #12806c; --bg2: #0b4a52; --bg3: #06262f; --bgc: 6, 38, 47; --yellow: #b6f36b; --sky1: #5fe3c0; --sky2: #14a89c; --sky3: #0c6f8f; --navy: #0b3340; --soft: #4f8a8a; --cloud: #effcf6; }
+html.th-violet { --bg1: #7b3fe0; --bg2: #3c1c8a; --bg3: #1b0d45; --bgc: 27, 13, 69; --yellow: #ffd76b; --sky1: #b79bff; --sky2: #8a5cf5; --sky3: #5a34c8; --navy: #2a1668; --soft: #7b68b8; }
+#kid-list .row { flex-wrap: wrap; }

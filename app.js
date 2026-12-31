@@ -27,7 +27,7 @@ var TOUCH = /[?&]touch\b/.test(location.search) || !IS_TV && ("ontouchstart" in 
 if (TOUCH) document.documentElement.classList.add("touch");
 var QS = new URLSearchParams(location.search);
 var DEMO = QS.has("demo");
-var VERSION = "3.7.0";
+var VERSION = "3.8.0";
 var EDITION = "personal";
 const store = {
   get(k, d) {
@@ -66,6 +66,38 @@ const pk = (k) => kidId === "main" ? k : "kid." + kidId + "." + k;
 function curKid() {
   return kids.find((k) => k.id === kidId) || null;
 }
+// every kid gets a letter: their favorites and watch time live under it for all the family's devices
+function ensureSlots() {
+  let changed = false;
+  kids.forEach((k) => {
+    if (k.s && /^[a-z]$/.test(k.s) && kids.filter((x) => x.s === k.s)[0] === k) return;
+    const used = kids.map((x) => x.s);
+    k.s = k.id === "main" && used.indexOf("a") < 0 ? "a" : "bcdefghijklmnopqrstuvwxyz".split("").filter((c) => used.indexOf(c) < 0)[0];
+    changed = true;
+  });
+  return changed;
+}
+function slotOf(id) {
+  const k = kids.find((x) => x.id === id);
+  return k ? k.s : id === "main" ? "a" : null;
+}
+let kidsT = store.get("kidsT", 0);
+function saveKids() {
+  ensureSlots();
+  kidsT = Date.now();
+  store.set("kids", kids);
+  store.set("kidsT", kidsT);
+  if (typeof famLater === "function") famLater();
+}
+if (ensureSlots()) store.set("kids", kids);
+const THEMES = [["", "أزرق"], ["girl", "زهري"], ["green", "أخضر"], ["violet", "بنفسجي"]];
+function applyTheme() {
+  const k = curKid();
+  THEMES.forEach((t) => {
+    if (t[0]) document.documentElement.classList.toggle("th-" + t[0], !!k && k.theme === t[0]);
+  });
+}
+applyTheme();
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -515,13 +547,19 @@ function getUsage() {
 function saveUsage() {
   store.set(pk("usage"), usage);
 }
-function limitOn() {
-  return settings.dailyLimit > 0;
+// Each kid can have their own daily minutes; without one, the family default applies.
+function kidLimit(k) {
+  k = k || curKid();
+  return k && k.limit != null ? k.limit : settings.dailyLimit;
 }
+function limitOn() {
+  return kidLimit() > 0;
+}
+// u.other / u.ob: what this kid watched, and was given, on the family's other devices today
 function remainingSec() {
   if (!limitOn()) return Infinity;
   const u = getUsage();
-  return Math.max(0, (settings.dailyLimit + u.bonus) * 60 - u.sec);
+  return Math.max(0, (kidLimit() + Math.max(u.bonus, u.ob || 0)) * 60 - u.sec - (u.other || 0));
 }
 const fmtMin = (s) => Math.ceil(s / 60) + " دقيقة";
 let usageSaveAt = 0;
@@ -531,6 +569,7 @@ function addWatch(sec) {
   if (Date.now() - usageSaveAt > 5e3) {
     usageSaveAt = Date.now();
     saveUsage();
+    syncUsage();
   }
   if (!limitOn()) return;
   const left = remainingSec();
@@ -1403,6 +1442,10 @@ function kbPress(b) {
 }
 let hist = store.get(pk("hist"), []);
 let favs = store.get(pk("favs"), []);
+function saveFavs() {
+  store.set(pk("favs"), favs);
+  favsTouched();
+}
 let histTick = 0;
 let capApplied = false;
 function slimVideo(v) {
@@ -1443,6 +1486,7 @@ function toggleFavCh() {
     toast("صارت من قنواتي المفضلة ❤");
   }
   store.set(pk("favCh"), favCh);
+  favsTouched();
   renderFavChBtn();
 }
 function renderFavChBtn() {
@@ -1488,7 +1532,7 @@ function toggleFav() {
     toast("انضاف للمفضلة ❤");
     flash("heart");
   }
-  store.set(pk("favs"), favs);
+  saveFavs();
   updateFavBadge();
   remoteNotify();
 }
@@ -2895,9 +2939,10 @@ function statusObj() {
     video: v ? { id: v.id, title: v.title, ch: v.ch && v.ch.title || chs && chs.ch && chs.ch.title || "", thumb: v.thumb } : null,
     pos,
     dur,
-    watched: Math.floor(u.sec / 60),
+    watched: Math.floor((u.sec + (u.other || 0)) / 60),
     left: limitOn() ? Math.ceil(remainingSec() / 60) : null,
-    limit: settings.dailyLimit || 0,
+    limit: kidLimit() || 0,
+    fam,
     hasNext: !!(v && playList[playIdx + 1]),
     catOff: settings.catOff || [],
     cats: CATS.filter((cc) => allChannels.some((x) => catOf(x.id) === cc.k)).map((cc) => cc.k),
@@ -2986,6 +3031,9 @@ function onRemote(c) {
   switch (c.cmd) {
     case "ping":
       break;
+    case "family":
+      joinFamily(c.f);
+      break;
     case "pause":
       if (inPlayer) {
         wePaused = true;
@@ -3050,9 +3098,10 @@ function onRemote(c) {
       return;
     case "addTime": {
       const u = getUsage();
-      u.bonus += +c.n || 15;
+      u.bonus = Math.max(u.bonus, u.ob || 0) + (+c.n || 15);
       u.warned = 0;
       saveUsage();
+      syncUsage(true);
       if (current === "timeup") {
         show("home");
         renderHome();
@@ -3204,6 +3253,8 @@ function switchKid(id) {
   favs = store.get(pk("favs"), []);
   favCh = store.get(pk("favCh"), []);
   applyKidFilter();
+  applyTheme();
+  famSync();
   lastFocus.homeKey = null;
   homeFocusPending = true;
   renderKidChip();
@@ -3227,8 +3278,8 @@ function renderKidsSettings() {
   if (!kids.length) box.innerHTML = '<p class="none">ما في أسماء لسا. ضيف اسم كل ولد حتى يصير إله مفضلة ووقت خاص فيه.</p>';
   else box.innerHTML = kids.map((k) => {
     const u = store.get(k.id === "main" ? "usage" : "kid." + k.id + ".usage", null);
-    const mins = u && u.date === todayStr() ? Math.floor(u.sec / 60) : 0;
-    return '<div class="row">'.concat(kidAvatar(k, false), '<div class="info"><b>').concat(esc(k.name), "</b><span>اليوم اتفرج ").concat(mins, ' دقيقة</span></div><button class="f btn" data-kav="').concat(esc(k.id), '">شكل</button><button class="f btn" data-kcolor="').concat(esc(k.id), '">لون</button><button class="f btn" data-kch-open="').concat(esc(k.id), '">قنواته</button><button class="f btn danger" data-kdel="').concat(esc(k.id), '">حذف</button></div>');
+    const mins = u && u.date === todayStr() ? Math.floor((u.sec + (u.other || 0)) / 60) : 0;
+    return '<div class="row">'.concat(kidAvatar(k, false), '<div class="info"><b>').concat(esc(k.name), "</b><span>اليوم اتفرج ").concat(mins, ' دقيقة</span></div><button class="f btn" data-kav="').concat(esc(k.id), '">شكل</button><button class="f btn" data-kcolor="').concat(esc(k.id), '">لون</button><button class="f btn" data-ktheme="').concat(esc(k.id), '">ثيم: ').concat((THEMES.filter((t) => t[0] === (k.theme || ""))[0] || THEMES[0])[1], '</button><button class="f btn" data-klimit="').concat(esc(k.id), '">').concat(k.limit == null ? "الوقت: متل الكل" : k.limit ? "الوقت: " + k.limit + " د" : "الوقت: بدون حد", '</button><button class="f btn" data-kch-open="').concat(esc(k.id), '">قنواته</button><button class="f btn danger" data-kdel="').concat(esc(k.id), '">حذف</button></div>');
   }).join("");
   $("#kid-count").textContent = kids.length;
 }
@@ -3241,7 +3292,7 @@ function addKid() {
   }
   const id = kids.length ? "k" + Date.now().toString(36) : "main";
   kids.push({ id, name, color: KID_COLORS[kids.length % KID_COLORS.length] });
-  store.set("kids", kids);
+  saveKids();
   if (kids.length === 1) {
     kidId = id;
     store.set("kid", id);
@@ -3259,7 +3310,7 @@ function delKid(id) {
     return;
   }
   kids = kids.filter((x) => x.id !== id);
-  store.set("kids", kids);
+  saveKids();
   if (id !== "main") ["usage", "hist", "favs", "favCh"].forEach((x) => store.del("kid." + id + "." + x));
   if (kidId === id) {
     kidId = kids[0] ? kids[0].id : "main";
@@ -3288,7 +3339,7 @@ function cycleKidColor(id) {
   const k = kids.find((x) => x.id === id);
   if (!k) return;
   k.color = KID_COLORS[(KID_COLORS.indexOf(k.color) + 1) % KID_COLORS.length];
-  store.set("kids", kids);
+  saveKids();
   renderKidsSettings();
   renderKidChip();
   focusEl($('#kid-list [data-kcolor="' + id + '"]'));
@@ -3353,7 +3404,7 @@ function blockLocal(id, title) {
   store.set("blockedLocal", l.slice(-300));
   blockedCache = null;
   favs = favs.filter((f) => f.id !== id);
-  store.set(pk("favs"), favs);
+  saveFavs();
   hist = hist.filter((h) => h.id !== id);
   store.set(pk("hist"), hist);
   if (current === "player" && curVid === id) {
@@ -3463,7 +3514,7 @@ function toggleKidChan(chId) {
   if (i >= 0) h.splice(i, 1);
   else h.push(chId);
   k.hide = h;
-  store.set("kids", kids);
+  saveKids();
   if (k.id === kidId) {
     applyKidFilter();
     enforceChannels();
@@ -3488,7 +3539,7 @@ function cycleKidAvatar(id) {
   if (!k) return;
   const keys = [""].concat(AV_KEYS);
   k.av = keys[(keys.indexOf(k.av || "") + 1) % keys.length];
-  store.set("kids", kids);
+  saveKids();
   renderKidsSettings();
   renderKidChip();
   focusEl($('#kid-list [data-kav="' + id + '"]'));
@@ -3787,6 +3838,247 @@ function relayPub(key, obj) {
   const body = JSON.stringify(obj);
   if (RELAY) return fetch(RELAY + "/r/" + room + "/b/" + key, { method: "POST", body });
   return fetch(NTFY + "/" + topic(key), { method: "POST", body });
+}
+/* ---------- family: kids, favorites and watch time shared by all the family's devices ----------
+   The parents' phone gives every device it controls the same family id. The kids list lives in the
+   family room; each kid's favorites and today's watch time live in the kid's own room (family + letter).
+   Latest change wins; the first time a device joins, its favorites are merged in, not replaced. */
+let fam = store.get("fam", "");
+const famOn = () => (!DEMO || QS.has("famtest")) && !!RELAY && /^[a-z0-9]{16,30}$/.test(fam);
+function famGet(rm, key) {
+  return fetch(RELAY + "/r/" + rm + "/b/" + key + "?since=0&wait=0", { cache: "no-store" }).then((r) => r.json()).then((j) => {
+    if (!j || !j.data) return null;
+    try {
+      return JSON.parse(j.data);
+    } catch (e) {
+      return null;
+    }
+  });
+}
+function famPut(rm, key, obj) {
+  const body = JSON.stringify(obj);
+  if (body.length > 15500) return Promise.reject(new Error("too big"));
+  return fetch(RELAY + "/r/" + rm + "/b/" + key, { method: "POST", body });
+}
+const kidRoom = (id) => slotOf(id) ? fam + slotOf(id) : null;
+const kidKey = (id, k) => id === "main" ? k : "kid." + id + "." + k;
+const YT_TH = "https://i.ytimg.com/vi/";
+function packFav(f) {
+  const pre = YT_TH + f.id + "/";
+  const th = f.thumb && f.thumb.indexOf(pre) === 0 ? f.thumb.slice(pre.length) : f.thumb || "";
+  return [f.id, String(f.title || "").slice(0, 60), f.dur || 0, f.at || 0, f.views == null ? -1 : f.views, f.ch ? f.ch.id : "", f.ch ? String(f.ch.title || "").slice(0, 30) : "", f.ok ? 1 : 0, th];
+}
+function unpackFav(a) {
+  const o = { id: a[0], title: a[1], dur: a[2], at: a[3], views: a[4] < 0 ? null : a[4], ch: a[5] ? { id: a[5], title: a[6] } : null, thumb: !a[8] ? YT_TH + a[0] + "/hqdefault.jpg" : /^https?:/.test(a[8]) ? a[8] : YT_TH + a[0] + "/" + a[8] };
+  if (a[7]) o.ok = 1;
+  return o;
+}
+function favsBody(t, fv, fc) {
+  const body = { t, v: fv.map(packFav), c: fc.slice(0, 40) };
+  while (JSON.stringify(body).length > 15e3 && body.v.length > 1) body.v = body.v.slice(0, body.v.length - 5);
+  return body;
+}
+let favPushT = null;
+function favsTouched() {
+  store.set(pk("favsT"), Date.now());
+  if (!famOn()) return;
+  clearTimeout(favPushT);
+  favPushT = setTimeout(() => syncFavs(), 1500);
+}
+// one kid's favorites (the one using the device unless told otherwise)
+function syncFavs(id) {
+  id = id || kidId;
+  const rm = kidRoom(id);
+  if (!famOn() || !rm) return Promise.resolve();
+  return famGet(rm, "favs").then((r) => {
+    const cur = id === kidId;
+    let fv = cur ? favs : store.get(kidKey(id, "favs"), []);
+    let fc = cur ? favCh : store.get(kidKey(id, "favCh"), []);
+    const mine = store.get(kidKey(id, "favsT"), 0);
+    const merge = store.get(kidKey(id, "favsU"), 0);
+    store.del(kidKey(id, "favsU"));
+    if (r && r.v && (merge || r.t > mine)) {
+      const theirs = r.v.map(unpackFav);
+      const hadLocal = fv.length || fc.length;
+      if (merge && hadLocal) {
+        // first time in the family: keep both sides
+        const have = {};
+        fv.forEach((f) => have[f.id] = 1);
+        fv = fv.concat(theirs.filter((f) => !have[f.id])).slice(0, 100);
+        fc = fc.concat((r.c || []).filter((c) => fc.indexOf(c) < 0));
+      } else {
+        fv = theirs;
+        fc = r.c || [];
+      }
+      const t = merge && hadLocal ? Date.now() : r.t;
+      store.set(kidKey(id, "favs"), fv);
+      store.set(kidKey(id, "favCh"), fc);
+      store.set(kidKey(id, "favsT"), t);
+      if (cur) {
+        favs = fv;
+        favCh = fc;
+        if (current === "home") rerenderHomeKeepFocus();
+        if (current === "player") updateFavBadge();
+      }
+      if (merge && hadLocal) return famPut(rm, "favs", favsBody(t, fv, fc));
+      return;
+    }
+    if (mine > (r ? r.t : 0) && (fv.length || fc.length || r)) return famPut(rm, "favs", favsBody(mine, fv, fc));
+    if (merge && !r && (fv.length || fc.length)) {
+      const t = Date.now();
+      store.set(kidKey(id, "favsT"), t);
+      return famPut(rm, "favs", favsBody(t, fv, fc));
+    }
+  }).catch(() => {
+  });
+}
+// the current kid, plus every kid whose favorites on this device haven't met the family's yet
+function syncAllFavs() {
+  const ids = (kids.length ? kids.map((k) => k.id) : ["main"]).filter((id) => id === kidId || store.get(kidKey(id, "favsU"), 0));
+  return ids.reduce((p, id) => p.then(() => syncFavs(id)), Promise.resolve());
+}
+let useSyncAt = 0, useSent = "";
+function syncUsage(force) {
+  const id = kidId, rm = kidRoom(id);
+  if (!famOn() || !rm) return;
+  if (!force && Date.now() - useSyncAt < 6e4) return;
+  useSyncAt = Date.now();
+  const me = room.slice(-8);
+  famGet(rm, "use").then((r) => {
+    if (id !== kidId) return;
+    const u = getUsage();
+    if (!r || r.date !== u.date) r = { date: u.date, d: {}, b: {} };
+    r.d = r.d || {};
+    r.b = r.b || {};
+    let other = 0, ob = 0;
+    Object.keys(r.d).forEach((k) => {
+      if (k !== me) other += +r.d[k] || 0;
+    });
+    Object.keys(r.b).forEach((k) => {
+      if (k !== me) ob = Math.max(ob, +r.b[k] || 0);
+    });
+    if ((u.other || 0) !== other || (u.ob || 0) !== ob) {
+      u.other = other;
+      u.ob = ob;
+      saveUsage();
+    }
+    const sig = id + u.date + Math.floor(u.sec / 30) + "." + u.bonus;
+    if (sig === useSent && r.d[me] != null) return;
+    useSent = sig;
+    r.d[me] = Math.floor(u.sec);
+    r.b[me] = u.bonus;
+    return famPut(rm, "use", r);
+  }).catch(() => {
+  });
+}
+// kids list: names, looks, limits and hidden channels are the same on every device
+function syncKids() {
+  if (!famOn()) return Promise.resolve();
+  return famGet(fam, "kids").then((r) => {
+    const first = store.get("famJoined", "") !== fam;
+    if (first) {
+      famFirstJoin(r && r.kids ? r.kids : null);
+      store.set("famJoined", fam);
+      if (kids.length) return famPut(fam, "kids", { t: kidsT, kids });
+      return;
+    }
+    if (r && r.kids && r.t > kidsT) {
+      kids = r.kids;
+      kidsT = r.t;
+      ensureSlots();
+      store.set("kids", kids);
+      store.set("kidsT", kidsT);
+      if (!kids.some((k) => k.id === kidId) && (kids.length || kidId !== "main")) {
+        switchKid(kids[0] ? kids[0].id : "main");
+        return;
+      }
+      applyKidFilter();
+      applyTheme();
+      renderKidChip();
+      if (current === "home") rerenderHomeKeepFocus();
+      if (current === "settings") renderKidsSettings();
+    } else if (kidsT > (r ? r.t : 0) && (kids.length || r)) return famPut(fam, "kids", { t: kidsT, kids });
+  }).catch(() => {
+  });
+}
+// First time this device joins: line its kids up with the family's by name, move their saved things
+// (favorites, history, today's time) to the family's ids, and add the kids the family doesn't have yet.
+function famFirstJoin(theirs) {
+  const KEYS = ["usage", "hist", "favs", "favCh"];
+  const mineList = kids.length ? kids.slice() : [{ id: "main", name: null }];
+  const held = {};
+  mineList.forEach((k) => {
+    held[k.id] = {};
+    KEYS.forEach((x) => held[k.id][x] = store.get(kidKey(k.id, x), null));
+  });
+  const out = theirs ? theirs.slice() : [];
+  const map = {};
+  const norm = (n) => String(n || "").trim().toLowerCase();
+  mineList.forEach((k, i) => {
+    if (k.name === null) {
+      map[k.id] = out.some((x) => x.id === "main") ? "main" : out[0] ? out[0].id : "main";
+      return;
+    }
+    const m = out.filter((x) => norm(x.name) === norm(k.name))[0];
+    if (m) {
+      map[k.id] = m.id;
+      return;
+    }
+    const nk = Object.assign({}, k);
+    if (out.some((x) => x.id === nk.id)) nk.id = "k" + Date.now().toString(36) + i;
+    delete nk.s;
+    out.push(nk);
+    map[k.id] = nk.id;
+  });
+  mineList.forEach((k) => KEYS.concat(["favsT"]).forEach((x) => store.del(kidKey(k.id, x))));
+  mineList.forEach((k) => {
+    const to = map[k.id];
+    KEYS.forEach((x) => {
+      if (held[k.id][x] != null) store.set(kidKey(to, x), held[k.id][x]);
+    });
+  });
+  kids = out;
+  ensureSlots();
+  kids.forEach((k) => store.set(kidKey(k.id, "favsU"), 1));
+  if (!kids.length) store.set("favsU", 1);
+  kidsT = Date.now();
+  store.set("kids", kids);
+  store.set("kidsT", kidsT);
+  kidId = map[kidId] || (kids[0] ? kids[0].id : "main");
+  store.set("kid", kidId);
+  usage = store.get(pk("usage"), null);
+  hist = store.get(pk("hist"), []);
+  favs = store.get(pk("favs"), []);
+  favCh = store.get(pk("favCh"), []);
+  applyKidFilter();
+  applyTheme();
+  renderKidChip();
+  if (current === "home") rerenderHomeKeepFocus();
+  if (current === "settings") renderKidsSettings();
+}
+let famBusy = false, famT = null;
+function famSync() {
+  if (!famOn() || famBusy) return;
+  famBusy = true;
+  syncKids().then(() => syncAllFavs()).then(() => {
+    famBusy = false;
+    syncUsage(true);
+  }, () => {
+    famBusy = false;
+  });
+}
+function famLater() {
+  if (!famOn()) return;
+  clearTimeout(famT);
+  famT = setTimeout(famSync, 1500);
+}
+function joinFamily(f) {
+  f = String(f || "");
+  if (!/^[a-z0-9]{16,30}$/.test(f) || f === fam) return;
+  fam = f;
+  store.set("fam", fam);
+  famSync();
+  remoteNotify(true);
 }
 let cmdAfter = -1, pollGen = 0;
 let cmdWs = null, wsFails = 0, wsFailAt = 0, wsPingT = 0;
@@ -4198,7 +4490,7 @@ function heroAction(id) {
       favs = [slimVideo(v)].concat(favs).slice(0, 100);
       toast("انضاف للمفضلة ❤");
     }
-    store.set(pk("favs"), favs);
+    saveFavs();
     $("#hi-fav").classList.toggle("on", isFav(v.id));
   }
 }
@@ -4633,6 +4925,27 @@ function onClick(e) {
     cycleKidColor(b.getAttribute("data-kcolor"));
     return;
   }
+  if (b.hasAttribute("data-ktheme") || b.hasAttribute("data-klimit")) {
+    const isT = b.hasAttribute("data-ktheme");
+    const id = b.getAttribute(isT ? "data-ktheme" : "data-klimit");
+    const k = kids.find((x) => x.id === id);
+    if (!k) return;
+    if (isT) {
+      const i = THEMES.map((t) => t[0]).indexOf(k.theme || "");
+      k.theme = THEMES[(i + 1) % THEMES.length][0];
+    } else {
+      // same as everyone -> 15 ... 180 -> no limit -> same as everyone
+      const steps = [null].concat(LIMITS.slice(1), [0]);
+      k.limit = steps[(steps.indexOf(k.limit == null ? null : k.limit) + 1) % steps.length];
+      if (k.limit === null) delete k.limit;
+      if (k.id === kidId) getUsage().warned = 0;
+    }
+    saveKids();
+    applyTheme();
+    renderKidsSettings();
+    focusEl($("#kid-list [" + (isT ? "data-ktheme" : "data-klimit") + '="' + id + '"]'));
+    return;
+  }
   if (b.id === "ch-fav") {
     toggleFavCh();
     return;
@@ -4872,6 +5185,10 @@ function init() {
     }
   }, 3e4);
   setInterval(warnTick, 1e3);
+  famSync();
+  setInterval(() => {
+    if (current !== "player" && !document.hidden) famSync();
+  }, 2 * 6e4);
   window.addEventListener("popstate", () => {
     if (!TOUCH || current === "home") return;
     goBack();
