@@ -27,7 +27,7 @@ var TOUCH = /[?&]touch\b/.test(location.search) || !IS_TV && ("ontouchstart" in 
 if (TOUCH) document.documentElement.classList.add("touch");
 var QS = new URLSearchParams(location.search);
 var DEMO = QS.has("demo");
-var VERSION = "3.6.1";
+var VERSION = "3.7.0";
 var EDITION = "personal";
 const store = {
   get(k, d) {
@@ -52,6 +52,11 @@ const store = {
   }
 };
 const settings = Object.assign({ hideShorts: false, autoNext: true, dailyLimit: 0, eyeBreak: 20, reward: true }, store.get("settings", {}));
+if (!settings.adPlainV) {
+  settings.adPlainV = 1;
+  settings.adCover = "none";
+  store.set("settings", settings);
+}
 const saveSettings = () => store.set("settings", settings);
 const KID_COLORS = ["#ff5d73", "#ffd23f", "#2ec98b", "#9b5de5", "#ff9f1c", "#19c3c3"];
 let kids = store.get("kids", []);
@@ -2201,14 +2206,27 @@ function renderDebug(g, ps) {
   $("#dbg").textContent = "v" + VERSION + "  state=" + pState + "  polled=" + ps + "  wePaused=" + wePaused + "  ad=" + adMode + "\nt=" + g.t.toFixed(2) + "  dur=" + g.d.toFixed(1) + "  expected=" + g.exp + "  id=" + curVid + "/" + vd.video_id + "\ntimeline(t/state, 1s): " + tline.join("  ") + "\n" + extra + "\nyt: " + infoTxt.slice(0, 700) + "\nprogressState=" + String(ytInfo.progressState || "").slice(0, 120);
 }
 let adMuted = false;
+function adPlain() {
+  return settings.adCover !== "full" && settings.adCover !== "skip";
+}
+const AD_MODES = { none: "اعرض الإعلان عادي", full: "غطّي كل الشاشة", skip: "غطّي وخلّي زر التخطي" };
+function adModeText() {
+  return AD_MODES[adPlain() ? "none" : settings.adCover];
+}
 function setAd(on) {
   if (adMode === on) return;
   adMode = on;
   $("#player").classList.toggle("ad", on);
   if (!on) adShowSkip = false;
-  $("#player").classList.toggle("full", on && settings.adCover !== "skip" && !adShowSkip);
-  $("#p-ad").classList.toggle("hidden", !on);
-  if (on) {
+  const plain = adPlain();
+  $("#player").classList.toggle("plain", on && plain);
+  $("#player").classList.toggle("full", on && !plain && settings.adCover !== "skip" && !adShowSkip);
+  $("#p-ad").classList.toggle("hidden", !on || plain);
+  if (on && plain) {
+    // the ad shows as it is, with sound; YouTube's own skip button stays reachable
+    hideOSD();
+    spinner(false);
+  } else if (on) {
     hideOSD();
     spinner(false);
     setTimeout(() => {
@@ -2678,7 +2696,7 @@ function renderSettings() {
   renderPrayerSettings();
   $("#calm-val").textContent = settings.calm ? "آخر " + settings.calm + " دقيقة" : "مطفي";
   $("#eb-val").textContent = settings.eyeBreak ? "كل " + settings.eyeBreak + " دقيقة" : "مطفي";
-  $("#adc-val").textContent = settings.adCover === "skip" ? "خلّي زر التخطي ظاهر" : "غطّي كل الشاشة";
+  $("#adc-val").textContent = adModeText();
   renderKidChans();
   $("#restore-btn").classList.toggle("hidden", !removedIds().length);
   $$(".tog[data-k]").forEach((t) => t.classList.toggle("on", !!settings[t.getAttribute("data-k")]));
@@ -4472,9 +4490,9 @@ function onClickPlus(b, act) {
     return true;
   }
   if (b.id === "adc-btn") {
-    settings.adCover = settings.adCover === "skip" ? "full" : "skip";
+    settings.adCover = adPlain() ? "full" : settings.adCover === "full" ? "skip" : "none";
     saveSettings();
-    $("#adc-val").textContent = settings.adCover === "skip" ? "خلّي زر التخطي ظاهر" : "غطّي كل الشاشة";
+    $("#adc-val").textContent = adModeText();
     return true;
   }
   if (b.id === "eb-btn") {

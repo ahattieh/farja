@@ -746,3 +746,11 @@ html.touch .pbtn { min-width: 12rem; min-height: 12rem; }
 .ad-skip-hint { bottom: 32.5%; }
 .ad-num b, .p-ad .ad-num b { background: none; padding: 0; margin: 0; border-radius: 0; }
 .p-ad .ad-num span { font-size: 3.2rem; line-height: 1.2; }
+
+/* ---------- 3.7: ads shown as they are. Nothing covers the picture; only YouTube's skip corner takes a click ---------- */
+#player.ad.plain { background: #000; }
+#player.ad.plain #yt-wrap { left: 0; top: 0; width: 100%; height: 100%; }
+#player.ad.plain #shield, #player.ad.plain #shield2 { background: transparent; }
+#player.ad.plain #shield { height: 70%; }
+#player.ad.plain #shield2 { width: 70%; height: 30%; }
+#player.ad.plain #ad-frame, #player.ad.plain .p-ad { display: none !important; }
